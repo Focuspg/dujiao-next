@@ -32,6 +32,8 @@ const (
 // ErrTransitionNotAllowed 状态迁移不被允许
 var ErrTransitionNotAllowed = errors.New("directcharge: task transition not allowed")
 
+// taskTransitions 允许的状态迁移。processing/requires_action → ready 用于上游确认扣款前失败
+// （failed_precharge）后自动重新提交。
 var taskTransitions = map[string][]string{
 	TaskAwaitingPayment:   {TaskReady, TaskClosed, TaskReview},
 	TaskReady:             {TaskPreflighting, TaskSubmitting, TaskWaitingCredential, TaskReview, TaskFailedConfirmed},
@@ -39,8 +41,8 @@ var taskTransitions = map[string][]string{
 	TaskWaitingCredential: {TaskReady, TaskReview, TaskFailedConfirmed},
 	TaskSubmitting:        {TaskProcessing, TaskSubmitUnknown, TaskWaitingCredential, TaskReady, TaskReview, TaskFailedConfirmed},
 	TaskSubmitUnknown:     {TaskProcessing, TaskReady, TaskReview, TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed},
-	TaskProcessing:        {TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed, TaskRequiresAction, TaskReview},
-	TaskRequiresAction:    {TaskProcessing, TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed, TaskReview},
+	TaskProcessing:        {TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed, TaskRequiresAction, TaskReview, TaskReady},
+	TaskRequiresAction:    {TaskProcessing, TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed, TaskReview, TaskReady},
 	TaskReview:            {TaskReady, TaskProcessing, TaskSucceeded, TaskFailedConfirmed, TaskCancelledConfirmed, TaskWaitingCredential},
 	// 终态：只允许人工核验时转入 review（例如对账发现“已退款却充值成功”）
 	TaskSucceeded:          {TaskReview},

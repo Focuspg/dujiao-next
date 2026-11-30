@@ -29,6 +29,10 @@ const (
 	retryShort = time.Minute
 	retryLong  = 5 * time.Minute
 
+	// maxPrechargeRetries 上游确认扣款前失败（failed_precharge）后最多自动重新提交的次数
+	maxPrechargeRetries           = 2
+	upstreamStatusFailedPrecharge = "failed_precharge"
+
 	actorWorker  = "worker"
 	actorWebhook = "webhook"
 )

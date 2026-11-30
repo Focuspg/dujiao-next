@@ -142,8 +142,8 @@ func TestWorkerSubmitsPaidTaskAndDeliversOnSuccess(t *testing.T) {
 	if e.upstream.calls != 1 {
 		t.Fatalf("fresh preflight token must be reused, got %d preflight calls", e.upstream.calls)
 	}
-	if !e.credentialDestroyed(t, task) {
-		t.Fatalf("credential must be destroyed once upstream accepted the order")
+	if e.credentialDestroyed(t, task) {
+		t.Fatalf("credential is kept while a failed_precharge auto retry is still possible")
 	}
 
 	// 上游仍在处理：继续等待
@@ -161,6 +161,9 @@ func TestWorkerSubmitsPaidTaskAndDeliversOnSuccess(t *testing.T) {
 	task = e.cycle(t, 3*time.Minute)
 	if task.Status != directchargedomain.TaskSucceeded || task.CompletedAt == nil {
 		t.Fatalf("task should succeed: %+v", task)
+	}
+	if !e.credentialDestroyed(t, task) {
+		t.Fatalf("credential must be destroyed once the task succeeded")
 	}
 	payload := e.orders.delivered[task.OrderID]
 	if !strings.Contains(payload, "#501") || strings.Contains(payload, testSession) {
@@ -283,17 +286,54 @@ func TestWorkerConfirmedRejectionsAndFailures(t *testing.T) {
 			t.Fatalf("charged failure must go to review, got %s", task.Status)
 		}
 	})
-	t.Run("precharge failure is confirmed", func(t *testing.T) {
+	t.Run("precharge failure retries twice then is confirmed", func(t *testing.T) {
 		e := setup(t)
-		e.upstream.createFn = acceptedOrder(43, "queued")
+		nextID := int64(43)
+		e.upstream.createFn = func(req directchargecontract.UpstreamOrderRequest) (*directchargecontract.UpstreamOrder, error) {
+			nextID++
+			return acceptedOrder(nextID, "queued")(req)
+		}
 		e.paidTask(t)
 		e.cycle(t, 0)
 		e.upstream.getFn = func(id int64) (*directchargecontract.UpstreamOrder, error) {
 			return &directchargecontract.UpstreamOrder{ID: id, Status: "failed_precharge", Outcome: directchargecontract.UpstreamOutcomeFailed, FailedBeforeCharge: true}, nil
 		}
+		for retry := 1; retry <= 2; retry++ {
+			task := e.cycle(t, 20*time.Second)
+			if task.Status != directchargedomain.TaskReady || e.alerts.has("direct_charge_failed") {
+				t.Fatalf("retry %d: precharge failure should be resubmitted, got %s", retry, task.Status)
+			}
+			task = e.cycle(t, 2*time.Minute)
+			if task.Status != directchargedomain.TaskProcessing || task.AttemptCount != retry+1 {
+				t.Fatalf("retry %d: expected a new attempt, got %s attempts=%d", retry, task.Status, task.AttemptCount)
+			}
+		}
+		if e.upstream.created[1].ClientRequestID == e.upstream.created[0].ClientRequestID || e.upstream.created[2].ClientRequestID == e.upstream.created[1].ClientRequestID {
+			t.Fatalf("each retry must use a new request id")
+		}
+		if e.upstream.calls < 3 {
+			t.Fatalf("each retry must preflight again for a fresh token, got %d calls", e.upstream.calls)
+		}
+		task := e.task(t)
+		if !e.credentialDestroyed(t, task) {
+			t.Fatalf("credential must be destroyed once the last retry was accepted")
+		}
+		task = e.cycle(t, 20*time.Second)
+		if task.Status != directchargedomain.TaskFailedConfirmed || !e.alerts.has("direct_charge_failed") || len(e.upstream.created) != 3 {
+			t.Fatalf("third precharge failure should be confirmed: %s creates=%d", task.Status, len(e.upstream.created))
+		}
+	})
+	t.Run("precharge failure with amount goes to review", func(t *testing.T) {
+		e := setup(t)
+		e.upstream.createFn = acceptedOrder(46, "queued")
+		e.paidTask(t)
+		e.cycle(t, 0)
+		e.upstream.getFn = func(id int64) (*directchargecontract.UpstreamOrder, error) {
+			return &directchargecontract.UpstreamOrder{ID: id, Status: "failed_precharge", Outcome: directchargecontract.UpstreamOutcomeFailed, FailedBeforeCharge: true, FinalAmountMinor: 100}, nil
+		}
 		task := e.cycle(t, 20*time.Second)
-		if task.Status != directchargedomain.TaskFailedConfirmed {
-			t.Fatalf("precharge failure should be confirmed, got %s", task.Status)
+		if task.Status == directchargedomain.TaskReady || len(e.upstream.created) != 1 {
+			t.Fatalf("a failure with a charged amount must never be resubmitted: %s", task.Status)
 		}
 	})
 	t.Run("delivery failure keeps polling", func(t *testing.T) {
@@ -328,15 +368,21 @@ func TestWorkerRecoversInterruptedSubmit(t *testing.T) {
 	e.upstream.findFn = func(clientRequestID string) (*directchargecontract.UpstreamOrder, error) {
 		return &directchargecontract.UpstreamOrder{ID: 55, ClientRequestID: clientRequestID, Status: "processing", Outcome: directchargecontract.UpstreamOutcomePending}, nil
 	}
-	// 同一轮内先转为结果待核验，再因凭据已销毁改为翻订单列表找回原单
+	// 同一轮内先转为结果待核验，再用原请求号重放（或翻订单列表）找回原单
+	e.upstream.createFn = acceptedOrder(55, "processing")
 	task = e.cycle(t, 3*time.Minute)
 	var logs int64
 	e.db.Model(&directchargedomain.TaskLog{}).Where("task_id = ? AND to_status = ?", task.ID, directchargedomain.TaskSubmitUnknown).Count(&logs)
 	if logs != 1 {
 		t.Fatalf("stale submitting should pass through submit_unknown")
 	}
-	if task.Status != directchargedomain.TaskProcessing || len(e.upstream.created) != 1 {
-		t.Fatalf("original order should be found without resubmitting: status=%s creates=%d", task.Status, len(e.upstream.created))
+	if task.Status != directchargedomain.TaskProcessing || task.AttemptCount != 1 {
+		t.Fatalf("original order should be recovered without a new attempt: status=%s attempts=%d", task.Status, task.AttemptCount)
+	}
+	for _, req := range e.upstream.created {
+		if req.ClientRequestID != e.upstream.created[0].ClientRequestID {
+			t.Fatalf("recovery may only replay the original request id, got %s", req.ClientRequestID)
+		}
 	}
 }
 

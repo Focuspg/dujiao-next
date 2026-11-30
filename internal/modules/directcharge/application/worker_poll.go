@@ -16,7 +16,7 @@ import (
 func (s *Service) poll(ctx context.Context, task *directchargedomain.Task) {
 	attempt := s.currentAttempt(task)
 	if attempt == nil || attempt.UpstreamOrderID <= 0 {
-		s.toReview(task, "processing task without upstream order id")
+		s.reviewProcessing(task, nil, "processing task without upstream order id")
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, upstreamCallTimeout)
@@ -25,7 +25,7 @@ func (s *Service) poll(ctx context.Context, task *directchargedomain.Task) {
 	if err != nil {
 		var upstreamErr *directchargecontract.UpstreamError
 		if errors.As(err, &upstreamErr) && upstreamErr.Kind == directchargecontract.UpstreamKindNotFound {
-			s.toReview(task, "upstream order not found")
+			s.reviewProcessing(task, nil, "upstream order not found")
 			return
 		}
 		s.deferTask(task, pollDelay(task.CheckCount), "")
@@ -38,7 +38,7 @@ func (s *Service) applyUpstreamOrder(task *directchargedomain.Task, attempt *dir
 	now := s.now()
 	if order == nil || (order.ClientRequestID != "" && order.ClientRequestID != attempt.ClientRequestID) ||
 		(order.ID > 0 && order.ID != attempt.UpstreamOrderID) {
-		s.toReview(task, "upstream order does not match attempt")
+		s.reviewProcessing(task, nil, "upstream order does not match attempt")
 		return
 	}
 	fillAttempt(attempt, order, now)
@@ -76,7 +76,10 @@ func (s *Service) applyUpstreamOrder(task *directchargedomain.Task, attempt *dir
 		}
 		if chargedFailure {
 			// 上游报告失败但有实付金额：不能直接退款，转人工核对
-			s.toReviewWithAttempt(task, attempt, "upstream "+order.Status+" with final amount, needs reconciliation")
+			s.reviewProcessing(task, attempt, "upstream "+order.Status+" with final amount, needs reconciliation")
+			return
+		}
+		if order.Outcome == directchargecontract.UpstreamOutcomeFailed && s.retryAfterPrecharge(task, attempt, order, now) {
 			return
 		}
 		reason := "upstream " + order.Status
@@ -89,8 +92,58 @@ func (s *Service) applyUpstreamOrder(task *directchargedomain.Task, attempt *dir
 			s.alertTask(task, alertFailed, directchargecontract.AlertWarning, "代充失败且上游确认未扣款（"+order.Status+"），请审批退款")
 		}
 	default:
-		s.toReviewWithAttempt(task, attempt, "upstream status not recognized: "+order.Status)
+		s.reviewProcessing(task, attempt, "upstream status not recognized: "+order.Status)
 	}
+}
+
+// reviewProcessing 已提交上游的任务转人工：同时清理为自动重试保留的凭据
+func (s *Service) reviewProcessing(task *directchargedomain.Task, attempt *directchargedomain.Attempt, reason string) {
+	change := s.change(task, directchargedomain.TaskReview, reason)
+	change.Attempt = attempt
+	change.DestroyCredential = true
+	change.Fields["error_message"] = truncateText(reason, 500)
+	if s.apply(task, change) {
+		s.alertTask(task, alertReview, directchargecontract.AlertCritical, "代充任务转人工核验："+reason)
+	}
+}
+
+// retryAfterPrecharge 上游确认在扣款前失败（如 ChatGPT 结账拦截，未到发卡行、未扣款）时，
+// 在次数内用新的请求号重新提交；返回 false 表示不重试，由调用方按确认失败处理。
+func (s *Service) retryAfterPrecharge(task *directchargedomain.Task, attempt *directchargedomain.Attempt, order *directchargecontract.UpstreamOrder, now time.Time) bool {
+	if !order.FailedBeforeCharge || order.FinalAmountMinor > 0 || task.RefundLocked || !s.prechargeRetryLeft(task) {
+		return false
+	}
+	change := s.change(task, directchargedomain.TaskReady, fmt.Sprintf("upstream %s, auto retry %d/%d", order.Status, s.prechargeFailures(task)+1, maxPrechargeRetries))
+	change.Attempt = attempt
+	change.Fields["next_check_at"] = now.Add(retryShort)
+	change.Fields["error_kind"] = ""
+	change.Fields["error_message"] = truncateText(strings.TrimSpace("upstream "+order.Status+" "+order.Message), 500)
+	return s.apply(task, change)
+}
+
+// prechargeFailures 本任务已在上游扣款前失败的尝试次数（包含当前正在处理的这次）
+func (s *Service) prechargeFailures(task *directchargedomain.Task) int {
+	attempts, err := s.store.AttemptsByTask(task.ID)
+	if err != nil {
+		// 查不到就当作已用完，避免无限重试
+		return maxPrechargeRetries + 1
+	}
+	count := 0
+	for _, attempt := range attempts {
+		if attempt.UpstreamOrderID > 0 && isPrechargeFailure(attempt.UpstreamStatus) {
+			count++
+		}
+	}
+	return count
+}
+
+// prechargeRetryLeft 是否还有扣款前失败的自动重试机会
+func (s *Service) prechargeRetryLeft(task *directchargedomain.Task) bool {
+	return s.prechargeFailures(task) < maxPrechargeRetries
+}
+
+func isPrechargeFailure(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), upstreamStatusFailedPrecharge)
 }
 
 // keepWaiting 上游仍在处理：按退避间隔继续查单，超过 10 分钟提醒一次，超过 30 分钟转人工
@@ -101,7 +154,7 @@ func (s *Service) keepWaiting(task *directchargedomain.Task, attempt *directchar
 	}
 	elapsed := now.Sub(started)
 	if elapsed >= processingReviewAfter {
-		s.toReviewWithAttempt(task, attempt, "upstream still processing after 30 minutes")
+		s.reviewProcessing(task, attempt, "upstream still processing after 30 minutes")
 		return
 	}
 	change := s.change(task, task.Status, "")
