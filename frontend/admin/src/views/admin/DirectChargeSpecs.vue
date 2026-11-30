@@ -32,6 +32,7 @@ const emptyForm = () => ({
   credential_modes: ['session'] as string[],
   allowed_current_plans: 'free',
   card_id: '',
+  backup_card_ids: '',
   max_cost_usd_minor: '0',
   max_quote_minor: '0',
   concurrency_limit: '1',
@@ -71,6 +72,7 @@ const openEdit = (spec: AdminDirectChargeSpec) => {
     credential_modes: [...(spec.credential_modes || [])],
     allowed_current_plans: (spec.allowed_current_plans || []).join(', '),
     card_id: String(spec.card_id),
+    backup_card_ids: (spec.backup_card_ids || []).join(', '),
     max_cost_usd_minor: String(spec.max_cost_usd_minor),
     max_quote_minor: String(spec.max_quote_minor),
     concurrency_limit: String(spec.concurrency_limit),
@@ -102,6 +104,7 @@ const buildPayload = (): AdminDirectChargeSpecInput => ({
   credential_modes: form.credential_modes,
   allowed_current_plans: form.allowed_current_plans.split(/[,，\s]+/).map((p) => p.trim()).filter(Boolean),
   card_id: toInt(form.card_id),
+  backup_card_ids: form.backup_card_ids.split(/[,，\s]+/).map((p) => p.trim()).filter(Boolean).map(toInt),
   max_cost_usd_minor: toInt(form.max_cost_usd_minor),
   max_quote_minor: toInt(form.max_quote_minor),
   concurrency_limit: toInt(form.concurrency_limit) || 1,
@@ -184,7 +187,12 @@ onMounted(fetchSpecs)
             </TableCell>
             <TableCell class="font-mono text-xs">{{ spec.upstream_product }} / {{ spec.upstream_plan }}</TableCell>
             <TableCell class="font-mono text-xs">{{ spec.payment_country || '-' }} / {{ spec.payment_currency || '-' }}</TableCell>
-            <TableCell class="font-mono text-xs">{{ spec.card_id }}</TableCell>
+            <TableCell class="font-mono text-xs">
+              {{ spec.card_id }}
+              <div v-if="spec.backup_card_ids?.length" class="text-muted-foreground">
+                {{ t('directCharge.specs.hints.backupLabel') }}: {{ spec.backup_card_ids.join(', ') }}
+              </div>
+            </TableCell>
             <TableCell class="text-xs">{{ spec.concurrency_limit }}</TableCell>
             <TableCell>
               <Switch :model-value="spec.enabled" @update:model-value="(v: boolean) => quickToggle(spec, 'enabled', v)" />
@@ -233,6 +241,11 @@ onMounted(fetchSpecs)
           <div>
             <Label class="mb-1.5 block text-xs">{{ t('directCharge.specs.fields.cardId') }}</Label>
             <Input v-model="form.card_id" inputmode="numeric" required />
+          </div>
+          <div class="sm:col-span-2">
+            <Label class="mb-1.5 block text-xs">{{ t('directCharge.specs.fields.backupCardIds') }}</Label>
+            <Input v-model="form.backup_card_ids" placeholder="123, 456" />
+            <p class="mt-1 text-[11px] text-muted-foreground">{{ t('directCharge.specs.hints.backupCardIds') }}</p>
           </div>
           <div>
             <Label class="mb-1.5 block text-xs">{{ t('directCharge.specs.fields.concurrency') }}</Label>

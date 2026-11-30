@@ -125,6 +125,9 @@ func TestErrorClassification(t *testing.T) {
 		{500, `{"code":500,"error_code":"internal_error","msg":"x"}`, KindServer, true},
 		{502, `<html>bad gateway</html>`, KindServer, true},
 		{200, `{"code":404,"msg":"not found"}`, KindNotFound, false},
+		{400, `{"code":400,"error_code":"CARD_CAPACITY_REACHED","msg":"x"}`, KindCard, false},
+		{400, `{"code":400,"error_code":"CARD_NOT_PAYABLE","msg":"x"}`, KindCard, false},
+		{409, `{"code":409,"error_code":"CARD_IN_USE","msg":"x"}`, KindCard, false},
 	}
 	for _, tc := range cases {
 		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, tc.status, tc.body) })

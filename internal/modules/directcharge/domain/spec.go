@@ -27,6 +27,8 @@ type Spec struct {
 	AllowedCurrentPlans jsonslice.Strings `gorm:"type:json" json:"allowed_current_plans"`
 	// CardID 用于支付的上游卡 ID（只用 card_id，不用 raw_card）
 	CardID int64 `gorm:"not null;default:0" json:"card_id"`
+	// BackupCardIDs 备用卡 ID，按优先级排列；首选卡不可用或被上游拒绝时依次换用
+	BackupCardIDs jsonslice.Uints `gorm:"type:json" json:"backup_card_ids"`
 	// MaxCostUsdMinor 单笔上游成本上限（订阅实付折美元 + 服务费，美分）；0 表示不限制
 	MaxCostUsdMinor int64 `gorm:"not null;default:0" json:"max_cost_usd_minor"`
 	// MaxQuoteMinor 上游报价上限（报价币种最小单位）；0 表示不限制
@@ -42,6 +44,26 @@ type Spec struct {
 }
 
 func (Spec) TableName() string { return "directcharge_specs" }
+
+// CardCandidates 按优先级返回可用于下单的卡：首选卡在前，备用卡去重后依次跟上
+func (s *Spec) CardCandidates() []int64 {
+	if s == nil {
+		return nil
+	}
+	out := make([]int64, 0, 1+len(s.BackupCardIDs))
+	seen := map[int64]bool{}
+	add := func(id int64) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	add(s.CardID)
+	for _, id := range s.BackupCardIDs {
+		add(int64(id))
+	}
+	return out
+}
 
 // AllowsCredentialMode 规格是否接受该凭据模式；未配置时只接受 session
 func (s *Spec) AllowsCredentialMode(mode string) bool {

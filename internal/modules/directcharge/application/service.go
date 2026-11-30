@@ -42,6 +42,7 @@ type Service struct {
 
 	cycleMu        sync.Mutex
 	alertedOrphans map[uint]bool
+	cards          cardBench
 }
 
 func NewService(options Options) *Service {

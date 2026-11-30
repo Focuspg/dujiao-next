@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // 上游稳定的 error_code（只按 error_code 判断，不匹配 msg 文案）
@@ -29,6 +30,13 @@ const (
 	CodeOrderRejected          = "GPT_DIRECT_ORDER_REJECTED"
 	CodeChannelUnavailable     = "channel_unavailable"
 	CodeLowerInsufficientFunds = "insufficient_balance"
+	// CodeCardPrefix 卡相关拒绝（CARD_NOT_PAYABLE、CARD_CAPACITY_REACHED、CARD_COOLING_DOWN 等）的统一前缀
+	CodeCardPrefix = "CARD_"
+)
+
+// 卡状态（GET /cards/{id} 的 status）
+const (
+	CardStatusActive = "ACTIVE"
 )
 
 // Kind 错误归类，决定调用方的处理方式
@@ -47,6 +55,8 @@ const (
 	KindUnavailable Kind = "unavailable"
 	// KindRateLimited 频率超限：退避重试
 	KindRateLimited Kind = "rate_limited"
+	// KindCard 指定的卡不可用（冻结、过期、次数用完、冷却、占用等）：上游未建单，可换卡
+	KindCard Kind = "card"
 	// KindConfig 密钥、白名单、权限等配置问题：需要站主处理
 	KindConfig Kind = "config"
 	// KindConflict 冲突（同一幂等键仍在处理、订单已开始支付不可取消）：退避后查状态
@@ -87,6 +97,11 @@ func (e *TransportError) Error() string { return fmt.Sprintf("zovocard: %s: %v",
 
 func (e *TransportError) Unwrap() error { return e.Err }
 
+// IsCardRejection 是否为卡相关拒绝（error_code 以 CARD_ 开头）
+func IsCardRejection(code string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(code)), CodeCardPrefix)
+}
+
 // Classify 把错误归类；非本包错误返回空字符串
 func Classify(err error) Kind {
 	var te *TransportError
@@ -96,6 +111,9 @@ func Classify(err error) Kind {
 	var ae *APIError
 	if !errors.As(err, &ae) {
 		return ""
+	}
+	if IsCardRejection(ae.ErrorCode) {
+		return KindCard
 	}
 	switch ae.ErrorCode {
 	case CodeGPTSessionInvalid, CodeClaudeSessionInvalid, CodeSessionRequired:
@@ -139,6 +157,10 @@ func ResultUnknown(err error) bool {
 	}
 	var ae *APIError
 	if errors.As(err, &ae) {
+		if IsCardRejection(ae.ErrorCode) {
+			// 选卡失败时上游建单事务回滚，确定没有建单
+			return false
+		}
 		return ae.Write && (ae.HTTPStatus >= 500 && ae.HTTPStatus != http.StatusServiceUnavailable || ae.HTTPStatus == http.StatusConflict)
 	}
 	return false

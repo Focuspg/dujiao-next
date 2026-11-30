@@ -9,7 +9,10 @@ import (
 	"github.com/dujiao-next/internal/shared/jsonslice"
 )
 
-const maxSpecConcurrency = 20
+const (
+	maxSpecConcurrency = 20
+	maxBackupCards     = 20
+)
 
 var (
 	upstreamCodePattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
@@ -27,6 +30,7 @@ type SpecInput struct {
 	CredentialModes     []string `json:"credential_modes"`
 	AllowedCurrentPlans []string `json:"allowed_current_plans"`
 	CardID              int64    `json:"card_id"`
+	BackupCardIDs       []int64  `json:"backup_card_ids"`
 	MaxCostUsdMinor     int64    `json:"max_cost_usd_minor"`
 	MaxQuoteMinor       int64    `json:"max_quote_minor"`
 	ConcurrencyLimit    int      `json:"concurrency_limit"`
@@ -81,6 +85,7 @@ func (s *Service) SaveSpec(id uint, input SpecInput) (*directchargedomain.Spec, 
 	spec.CredentialModes = jsonslice.Strings(normalized.CredentialModes)
 	spec.AllowedCurrentPlans = jsonslice.Strings(normalized.AllowedCurrentPlans)
 	spec.CardID = normalized.CardID
+	spec.BackupCardIDs = toUints(normalized.BackupCardIDs)
 	spec.MaxCostUsdMinor = normalized.MaxCostUsdMinor
 	spec.MaxQuoteMinor = normalized.MaxQuoteMinor
 	spec.ConcurrencyLimit = normalized.ConcurrencyLimit
@@ -107,6 +112,20 @@ func normalizeSpecInput(input SpecInput) (SpecInput, error) {
 		input.MaxCostUsdMinor < 0 || input.MaxQuoteMinor < 0 {
 		return input, directchargecontract.ErrInvalidSpec
 	}
+	backups := make([]int64, 0, len(input.BackupCardIDs))
+	for _, id := range input.BackupCardIDs {
+		if id <= 0 {
+			return input, directchargecontract.ErrInvalidSpec
+		}
+		if id == input.CardID || containsInt64(backups, id) {
+			continue
+		}
+		backups = append(backups, id)
+	}
+	if len(backups) > maxBackupCards {
+		return input, directchargecontract.ErrInvalidSpec
+	}
+	input.BackupCardIDs = backups
 	if input.ConcurrencyLimit < 1 {
 		input.ConcurrencyLimit = 1
 	}
@@ -154,6 +173,23 @@ func containsString(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func containsInt64(values []int64, target int64) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func toUints(values []int64) jsonslice.Uints {
+	out := make(jsonslice.Uints, 0, len(values))
+	for _, value := range values {
+		out = append(out, uint(value))
+	}
+	return out
 }
 
 func (s *Service) ListTasks(filter directchargecontract.TaskFilter) ([]directchargedomain.Task, int64, error) {

@@ -87,10 +87,11 @@ func (c *Client) GetBalance(ctx context.Context) (*Balance, error) {
 	return &out, nil
 }
 
-// Card 付款卡（GET /cards/{id}）。AvailableAmount 为美元可用额度；
+// Card 付款卡（GET /cards/{id}）。Status 为 ACTIVE / FROZEN / CANCELLED / DELETED；AvailableAmount 为美元可用额度；
 // BalanceStale 为 true 表示上游尚未刷新，余额可能不是最新值。
 type Card struct {
 	ID              int64           `json:"id"`
+	Status          string          `json:"status"`
 	AvailableAmount json.Number     `json:"available_amount"`
 	BalanceStale    bool            `json:"balance_stale"`
 	BalanceAsOf     json.RawMessage `json:"balance_as_of"`

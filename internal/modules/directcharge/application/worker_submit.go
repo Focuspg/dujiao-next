@@ -29,7 +29,7 @@ func (s *Service) submit(ctx context.Context, task *directchargedomain.Task) {
 		s.toReview(task, "spec disabled or plan changed after payment")
 		return
 	}
-	if spec.CardID <= 0 {
+	if len(spec.CardCandidates()) == 0 {
 		s.toReview(task, "spec has no card_id configured")
 		return
 	}
@@ -53,6 +53,12 @@ func (s *Service) submit(ctx context.Context, task *directchargedomain.Task) {
 		return
 	}
 
+	cardID := s.pickCard(ctx, spec)
+	if cardID <= 0 {
+		s.waitForCard(task)
+		return
+	}
+
 	secret, ok := s.openTaskCredential(task)
 	if !ok {
 		return
@@ -65,7 +71,7 @@ func (s *Service) submit(ctx context.Context, task *directchargedomain.Task) {
 	request := directchargecontract.UpstreamOrderRequest{
 		Product:         task.Product,
 		Plan:            task.Plan,
-		CardID:          spec.CardID,
+		CardID:          cardID,
 		PaymentCountry:  spec.PaymentCountry,
 		PaymentCurrency: spec.PaymentCurrency,
 		Mode:            secret.Mode,
@@ -82,7 +88,7 @@ func (s *Service) submit(ctx context.Context, task *directchargedomain.Task) {
 		ClientRequestID:   request.ClientRequestID,
 		IdempotencyKey:    request.ClientRequestID,
 		RequestDigest:     requestDigest(request, task.AccountFingerprint),
-		CardID:            spec.CardID,
+		CardID:            cardID,
 		Status:            directchargedomain.AttemptPrepared,
 		Currency:          task.QuoteCurrency,
 		QuotedAmountMinor: task.QuoteAmountMinor,
@@ -320,6 +326,14 @@ func (s *Service) afterSubmit(task *directchargedomain.Task, attempt *directchar
 		if s.apply(task, change) {
 			s.alertTask(task, alertUpstreamBlocked, directchargecontract.AlertCritical, "上游拒绝接单（"+upstreamErr.Kind+" "+upstreamErr.Code+"）：请检查 ZovoCard 余额、密钥与 IP 白名单，任务会自动重试")
 		}
+	case directchargecontract.UpstreamKindCard:
+		// 上游拒绝了这张卡且没有建单：搁置该卡，立即用下一张卡重新提交
+		s.benchCard(attempt.CardID, upstreamErr.Code)
+		change := s.change(task, directchargedomain.TaskReady, reason)
+		change.Attempt = attempt
+		change.Fields["error_kind"] = ""
+		change.Fields["next_check_at"] = now
+		s.apply(task, change)
 	case directchargecontract.UpstreamKindUnavailable, directchargecontract.UpstreamKindTransient:
 		change := s.change(task, directchargedomain.TaskReady, reason)
 		change.Attempt = attempt

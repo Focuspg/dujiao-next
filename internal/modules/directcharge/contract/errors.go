@@ -63,6 +63,7 @@ const (
 	UpstreamKindRequote     = "requote"      // 报价过期：重新预检
 	UpstreamKindFunds       = "funds"        // 上游余额不足：稍后重试并告警
 	UpstreamKindConfig      = "config"       // 密钥、白名单等配置问题：稍后重试并告警
+	UpstreamKindCard        = "card"         // 指定卡不可用（冻结、次数用完、冷却等）：换下一张卡
 	UpstreamKindUnavailable = "unavailable"  // 维护、限流、熔断：稍后重试
 	UpstreamKindNotFound    = "not_found"
 	UpstreamKindRejected    = "rejected" // 其它业务拒绝：人工核验
