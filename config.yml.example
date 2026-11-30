@@ -199,7 +199,7 @@ direct_charge:
   vault_key: ""
   # 账号指纹 HMAC 密钥：用于识别同一目标账号，设置后不要更换
   fingerprint_key: ""
-  # 加密凭据最长保留分钟数，上游受理后会提前清理
+  # 加密凭据最长保留分钟数，充值成功、确认失败或转人工时会提前清理（扣款前失败自动重试期间保留）
   credential_ttl_minutes: 30
   # 预检结果可用于下单的分钟数（GPT 预检票约 10 分钟且一次性）
   preflight_ttl_minutes: 10

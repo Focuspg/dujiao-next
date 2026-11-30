@@ -254,7 +254,8 @@ func (s *Service) afterSubmit(task *directchargedomain.Task, attempt *directchar
 		attempt.Status = directchargedomain.AttemptSubmitted
 		change := s.change(task, directchargedomain.TaskProcessing, "accepted by upstream")
 		change.Attempt = attempt
-		change.DestroyCredential = true
+		// 还能因上游扣款前失败自动重提时保留凭据；最后一次机会或重放时立即清理
+		change.DestroyCredential = replay || !s.prechargeRetryLeft(task)
 		change.Fields["next_check_at"] = now
 		change.Fields["check_count"] = 0
 		change.Fields["error_kind"] = ""
