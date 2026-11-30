@@ -31,6 +31,8 @@ type fakeUpstream struct {
 	getFn    func(id int64) (*directchargecontract.UpstreamOrder, error)
 	findFn   func(clientRequestID string) (*directchargecontract.UpstreamOrder, error)
 	event    *directchargecontract.UpstreamEvent
+	// cardStatus 模拟上游卡状态；未设置的卡返回空字符串（视为未知，不阻止使用）
+	cardStatus map[int64]string
 }
 
 func (f *fakeUpstream) Preflight(_ context.Context, req directchargecontract.UpstreamPreflightRequest) (*directchargecontract.UpstreamPreflight, error) {

@@ -16,7 +16,22 @@ type Gateway struct {
 	webhookSecret string
 }
 
-var _ directchargecontract.Upstream = (*Gateway)(nil)
+var (
+	_ directchargecontract.Upstream      = (*Gateway)(nil)
+	_ directchargecontract.CardInspector = (*Gateway)(nil)
+)
+
+// CardStatus 查询上游卡状态，返回大写状态值；失败返回 *UpstreamError
+func (g *Gateway) CardStatus(ctx context.Context, cardID int64) (string, error) {
+	card, err := g.client.GetCard(ctx, cardID)
+	if err != nil {
+		return "", classify("get_card", err)
+	}
+	if card == nil {
+		return "", &directchargecontract.UpstreamError{Kind: directchargecontract.UpstreamKindTransient}
+	}
+	return strings.ToUpper(strings.TrimSpace(card.Status)), nil
+}
 
 // New 返回供应商端口；client 为 nil（未配置）时返回 nil，用例会按未启用处理。
 // webhookSecret 为空时拒绝所有回调。

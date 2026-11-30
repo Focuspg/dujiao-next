@@ -133,6 +133,8 @@ func classify(operation string, err error) error {
 		out.Kind = directchargecontract.UpstreamKindFunds
 	case zovocard.KindConfig:
 		out.Kind = directchargecontract.UpstreamKindConfig
+	case zovocard.KindCard:
+		out.Kind = directchargecontract.UpstreamKindCard
 	case zovocard.KindUnavailable, zovocard.KindRateLimited:
 		out.Kind = directchargecontract.UpstreamKindUnavailable
 	case zovocard.KindNotFound:

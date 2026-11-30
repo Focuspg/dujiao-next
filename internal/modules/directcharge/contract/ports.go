@@ -80,6 +80,12 @@ type Upstream interface {
 	ParseWebhook(rawBody []byte, signature string) (*UpstreamEvent, error)
 }
 
+// CardInspector 可选能力：查询上游卡状态（ACTIVE / FROZEN / CANCELLED / DELETED）。
+// Upstream 实现了它时，下单前会跳过非 ACTIVE 的卡。
+type CardInspector interface {
+	CardStatus(ctx context.Context, cardID int64) (string, error)
+}
+
 // Vault 凭据加密与账号指纹
 type Vault interface {
 	SealCredential(mode, credential, preflightToken string) (ciphertext string, keyVersion int, err error)

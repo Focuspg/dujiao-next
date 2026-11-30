@@ -641,6 +641,7 @@ export interface AdminDirectChargeSpecInput {
   credential_modes: string[]
   allowed_current_plans: string[]
   card_id: number
+  backup_card_ids?: number[] | null
   max_cost_usd_minor: number
   max_quote_minor: number
   concurrency_limit: number
